@@ -1,0 +1,124 @@
+name: Build Kernel
+run-name: Build SukiSU kernel for Mi10(umi)
+on:
+  workflow_dispatch:
+    inputs:
+      phone:
+        description: '选择手机型号：'
+        required: true
+        default: 'umi'
+        type: choice
+        options:
+          - umi
+          - cmi
+      sukisu_mode:
+        description: 'SukiSU 集成方式（builtin 优先；失败改 main）：'
+        required: true
+        default: 'builtin'
+        type: choice
+        options:
+          - builtin
+          - main
+      use_nonkprobes:
+        description: '是否打 manual hook 补丁（builtin 失败时试 main+开启）：'
+        required: false
+        default: 'No'
+        type: choice
+        options:
+          - 'No'
+          - 'Yes'
+      version:
+        description: '自定义版本名，可留空'
+        required: false
+        type: string
+jobs:
+  build_job:
+    runs-on: ubuntu-22.04
+    env:
+      CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_HARDLINK: "true"
+      CI: "false"
+    steps:
+
+      - name: 1.拉取编译链
+        run: |
+          mkdir -p $GITHUB_WORKSPACE/kernel_workspace
+          cd $GITHUB_WORKSPACE/kernel_workspace
+          wget -q https://github.com/ZyCromerZ/Clang/releases/download/19.0.0git-20240125-release/Clang-19.0.0git-20240125.tar.gz
+          mkdir -p clang
+          tar -xzf Clang-19.0.0git-20240125.tar.gz -C clang
+
+      - name: 2.拉取源码与补丁
+        run: |
+          cd $GITHUB_WORKSPACE/kernel_workspace
+          git clone https://github.com/clcwpwqi/kernel_xiaomi_sm8250_n0kernel --depth=1 android_kernel
+          git clone https://github.com/clcwpwqi/kernel.git src
+          git clone https://gitlab.com/simonpunk/susfs4ksu.git -b kernel-4.19 --depth=1 susfs || echo "SUSFS 源码可选"
+
+      - name: 3.集成 SukiSU-Ultra（原 KernelSU Next 位置）
+        run: |
+          cd $GITHUB_WORKSPACE/kernel_workspace/android_kernel
+          echo "==== 集成 SukiSU-Ultra，模式：${{ inputs.sukisu_mode }} ===="
+          curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s ${{ inputs.sukisu_mode }} 1
+          echo "==== 确认 drivers/kernelsu 已生成 ===="
+          ls -ld drivers/kernelsu
+
+      - name: 4.修补内核配置
+        run: |
+          cd $GITHUB_WORKSPACE/kernel_workspace/android_kernel
+          cp $GITHUB_WORKSPACE/kernel_workspace/src/patches/* .
+          echo "==== 打 defconfig 补丁（打开 CONFIG_KSU 等）===="
+          patch -p1 < new_defconfig.patch
+          echo "==== 追加 SukiSU 非 GKI 必需配置 ===="
+          for cfg in umi cmi; do
+            f=arch/arm64/configs/vendor/${cfg}_defconfig
+            [ -f "$f" ] || continue
+            grep -q '^CONFIG_KPM=' "$f" || echo 'CONFIG_KPM=y' >> "$f"
+            grep -q '^CONFIG_KALLSYMS=' "$f" || echo 'CONFIG_KALLSYMS=y' >> "$f"
+            grep -q '^CONFIG_KALLSYMS_ALL=' "$f" || echo 'CONFIG_KALLSYMS_ALL=y' >> "$f"
+          done
+          echo "==== 可选 manual hook 补丁 ===="
+          if [ "${{ inputs.use_nonkprobes }}" = 'Yes' ]; then
+            patch -p1 < non-kprobes.patch || echo "manual hook 补丁未应用，改用 main+LSM 模式"
+          else
+            echo "跳过 non-kprobes.patch（builtin 模式走 LSM hook，通常不需要）"
+          fi
+
+      - name: 5.修补 SUSFS（可选，先求 Root 成功建议跳过）
+        run: |
+          echo "SUSFS 与 SukiSU 版本强相关，首次编译建议先跳过，确认『工作中』后再加。"
+          echo "如需 SUSFS，请按 SukiSU 文档选择与内核匹配的版本，替换本节。"
+
+      - name: 6.开始构建
+        run: |
+          export PATH=$GITHUB_WORKSPACE/kernel_workspace/clang/bin:$PATH
+          echo "Updated PATH: $PATH"
+          clang --version
+          cd $GITHUB_WORKSPACE/kernel_workspace/android_kernel
+          if [ ! -z ${{ inputs.version }} ]; then
+            sed -i '$s|echo "\$res"|echo "-${{ inputs.version }}"|' ./scripts/setlocalversion
+          fi
+          if [ ${{ inputs.phone }} = 'umi' ]; then
+            DEFCONFIG=vendor/umi_defconfig
+          else
+            DEFCONFIG=vendor/cmi_defconfig
+          fi
+          echo "当前配置为 $DEFCONFIG"
+          make -j$(nproc --all) CC=clang O=out ARCH=arm64 CLANG_TRIPLE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-buildroot-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-androideabi- $DEFCONFIG
+          make -j8 CC=clang O=out ARCH=arm64 CLANG_TRIPLE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-
+
+      - name: 7.复制 boot 文件
+        run: |
+          cd $GITHUB_WORKSPACE/kernel_workspace/android_kernel/out/arch/arm64/boot
+          ls
+          strings Image | grep "Linux version"
+          mkdir -p $GITHUB_WORKSPACE/kernel_workspace/src/Anykernel/kernels/miui/
+          cp Image $GITHUB_WORKSPACE/kernel_workspace/src/Anykernel/kernels/miui/
+
+      - name: 8.上传刷机包
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.phone }}-SukiSU-${{ inputs.sukisu_mode }}-AnyKernel3
+          path: kernel_workspace/src/Anykernel/*
+          retention-days: 7
