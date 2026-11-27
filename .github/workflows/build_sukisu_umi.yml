@@ -59,6 +59,8 @@ jobs:
       - name: 3.集成 SukiSU-Ultra（原 KernelSU Next 位置）
         run: |
           cd $GITHUB_WORKSPACE/kernel_workspace/android_kernel
+          echo "==== 预浅克隆 SukiSU 到 KernelSU 目录（避开慢速自托管服务器，加速）===="
+          git clone --depth=1 --branch ${{ inputs.sukisu_mode }} https://github.com/SukiSU-Ultra/SukiSU-Ultra KernelSU
           echo "==== 集成 SukiSU-Ultra，模式：${{ inputs.sukisu_mode }} ===="
           curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s ${{ inputs.sukisu_mode }} 1
           echo "==== 确认 drivers/kernelsu 已生成 ===="
