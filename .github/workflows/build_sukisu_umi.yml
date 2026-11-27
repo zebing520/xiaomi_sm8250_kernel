@@ -82,12 +82,7 @@ jobs:
           done
           echo "==== 4.19 内核缺失 linux/static_call.h，补空占位头文件 ===="
           if [ ! -f include/linux/static_call.h ]; then
-            cat > include/linux/static_call.h <<'EOF'
-#ifndef _LINUX_STATIC_CALL_H
-#define _LINUX_STATIC_CALL_H
-/* Stub for 4.19 non-GKI kernel: SukiSU only includes this header, does not use static_call. */
-#endif
-EOF
+            printf '%s\n' '#ifndef _LINUX_STATIC_CALL_H' '#define _LINUX_STATIC_CALL_H' '/* stub for 4.19 non-GKI kernel */' '#endif' > include/linux/static_call.h
             echo "created include/linux/static_call.h stub"
           else
             echo "static_call.h already exists"
