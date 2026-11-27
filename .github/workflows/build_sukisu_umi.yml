@@ -76,7 +76,7 @@ jobs:
           for cfg in umi cmi; do
             f=arch/arm64/configs/vendor/${cfg}_defconfig
             [ -f "$f" ] || continue
-            grep -q '^CONFIG_KPM=' "$f" || echo 'CONFIG_KPM=y' >> "$f"
+            sed -i 's/^CONFIG_KPM=y/# CONFIG_KPM is not set/' "$f"
             grep -q '^CONFIG_KALLSYMS=' "$f" || echo 'CONFIG_KALLSYMS=y' >> "$f"
             grep -q '^CONFIG_KALLSYMS_ALL=' "$f" || echo 'CONFIG_KALLSYMS_ALL=y' >> "$f"
           done
@@ -86,6 +86,11 @@ jobs:
             echo "created include/linux/static_call.h stub"
           else
             echo "static_call.h already exists"
+          fi
+          echo "==== 修复 KPM 的 access_ok 调用以兼容 4.19 内核（3参数→2参数）===="
+          if [ -f drivers/kernelsu/extension/kpm/kpm.c ]; then
+            sed -i 's/access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))/access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(result))/' drivers/kernelsu/extension/kpm/kpm.c
+            echo "patched access_ok in kpm.c"
           fi
           echo "==== 关闭 SUSFS（未打 SUSFS 内核补丁，避免 susfs.h 缺失）===="
           for cfg in umi cmi; do
