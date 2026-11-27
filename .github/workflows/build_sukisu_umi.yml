@@ -80,6 +80,18 @@ jobs:
             grep -q '^CONFIG_KALLSYMS=' "$f" || echo 'CONFIG_KALLSYMS=y' >> "$f"
             grep -q '^CONFIG_KALLSYMS_ALL=' "$f" || echo 'CONFIG_KALLSYMS_ALL=y' >> "$f"
           done
+          echo "==== 4.19 内核缺失 linux/static_call.h，补空占位头文件 ===="
+          if [ ! -f include/linux/static_call.h ]; then
+            cat > include/linux/static_call.h <<'EOF'
+#ifndef _LINUX_STATIC_CALL_H
+#define _LINUX_STATIC_CALL_H
+/* Stub for 4.19 non-GKI kernel: SukiSU only includes this header, does not use static_call. */
+#endif
+EOF
+            echo "created include/linux/static_call.h stub"
+          else
+            echo "static_call.h already exists"
+          fi
           echo "==== 可选 manual hook 补丁 ===="
           if [ "${{ inputs.use_nonkprobes }}" = 'Yes' ]; then
             patch -p1 < non-kprobes.patch || echo "manual hook 补丁未应用，改用 main+LSM 模式"
